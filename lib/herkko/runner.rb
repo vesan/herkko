@@ -5,7 +5,8 @@ module Herkko
   class Runner
     attr_reader :environment, :command, :arguments
 
-    def initialize(argv)
+    def initialize(argv, shell: Herkko::Shell.new)
+      @shell = shell
       argv.dup.tap do |arguments|
         @environment = arguments.shift
         @command = arguments.shift
@@ -27,7 +28,7 @@ module Herkko
       if respond_to?(command)
         public_send(command)
       else
-        Herkko.run_with_output("heroku", command, arguments, "-r#{environment}")
+        shell.stream("heroku", command, arguments, "-r#{environment}")
       end
     end
 
@@ -90,19 +91,17 @@ module Herkko
     end
 
     def console
-      Herkko.run_with_output "heroku run rails console -r #{environment}"
+      shell.stream("heroku", "run", "rails", "console", "-r", environment)
     end
 
     def seed
-      Herkko.run_with_output "heroku run rake db:seed -r #{environment}"
+      shell.stream("heroku", "run", "rake", "db:seed", "-r", environment)
     end
 
     def migrate
       Herkko.info "Migrating database..."
-      Herkko.run_with_output %{
-        heroku run rake db:migrate -r #{environment} &&
-        heroku restart -r #{environment}
-      }
+      shell.stream("heroku", "run", "rake", "db:migrate", "-r", environment) &&
+        shell.stream("heroku", "restart", "-r", environment)
     end
 
     def forced?
@@ -110,7 +109,7 @@ module Herkko
     end
 
     def push_new_code
-      Herkko.run_with_output(
+      shell.stream(
         "git",
         "push",
         environment,
@@ -121,14 +120,16 @@ module Herkko
     end
 
     def enable_maintenance_mode
-      Herkko.run_with_output "heroku", "maintenance:on", "-r", environment
+      shell.stream "heroku", "maintenance:on", "-r", environment
     end
 
     def disable_maintenance_mode
-      Herkko.run_with_output "heroku", "maintenance:off", "-r", environment
+      shell.stream "heroku", "maintenance:off", "-r", environment
     end
 
     private
+
+    attr_reader :shell
 
     def check_ci
       Herkko.info "Checking CI..."
@@ -192,19 +193,19 @@ module Herkko
     end
 
     def current_branch
-      Herkko.run("git", "rev-parse", "--abbrev-ref", "HEAD")[0].strip
+      shell.capture("git", "rev-parse", "--abbrev-ref", "HEAD")[0].strip
     end
 
     def currently_deployed_to(environment)
-      Herkko.run("git", "rev-parse", "#{environment}/master")[0].strip
+      shell.capture("git", "rev-parse", "#{environment}/master")[0].strip
     end
 
     def to_be_deployed_sha
-      Herkko.run("git", "rev-parse", "HEAD")[0].strip
+      shell.capture("git", "rev-parse", "HEAD")[0].strip
     end
 
     def file_changed?(file_path)
-      files = Herkko.run(
+      files = shell.capture(
         "git",
         "diff",
         "--name-only",
@@ -216,11 +217,11 @@ module Herkko
     end
 
     def fetch_currently_deployed_version
-      Herkko.run_with_output("git", "fetch", environment)
+      shell.stream("git", "fetch", environment)
     end
 
     def git_changelog
-      Herkko.run(
+      shell.capture(
         "git",
         "log",
         "--pretty=format:%C(yellow)%h %Cblue%ad%Creset %an %Cgreen%s%Creset",

@@ -1,4 +1,5 @@
 require "herkko/version"
+require "herkko/shell"
 require "herkko/runner"
 
 # Main module of Herkko deployment tool.

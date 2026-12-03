@@ -1,0 +1,169 @@
+RSpec.describe Herkko::Runner do
+  let(:shell) { FakeShell.new }
+  let(:migrate_command) { ["heroku", "run", "rake", "db:migrate", "-r", "production"] }
+  let(:restart_command) { ["heroku", "restart", "-r", "production"] }
+
+  around do |example|
+    @project = GitProject.new
+    begin
+      Dir.chdir(@project.path) { example.run }
+    ensure
+      @project.cleanup
+    end
+  end
+
+  attr_reader :project
+
+  def run_herkko(*argv)
+    result = nil
+    stdout, _stderr = capture_output { result = described_class.new(argv, shell: shell).call }
+    [result, stdout]
+  end
+
+  def set_up_deployed_project
+    project.write("README.md", "hello\n")
+    project.commit("Initial commit")
+    project.mark_head_as_deployed
+    @deployed_sha = project.head_sha
+  end
+
+  describe "argument parsing" do
+    it "splits environment, command and arguments" do
+      runner = described_class.new(%w[production deploy --force --maintenance-mode], shell: shell)
+
+      expect(runner.environment).to eq("production")
+      expect(runner.command).to eq("deploy")
+      expect(runner.arguments).to eq(["--force", "--maintenance-mode"])
+      expect(runner.forced?).to be(true)
+    end
+
+    it "leaves arguments nil when there are none" do
+      runner = described_class.new(%w[production deploy], shell: shell)
+
+      expect(runner.arguments).to be_nil
+      expect(runner.forced?).to be_falsy
+    end
+  end
+
+  describe "#call" do
+    it "prints the version" do
+      _result, stdout = run_herkko("--version")
+
+      expect(stdout).to include("Herkko 0.0.21")
+    end
+
+    it "prints the usage for help" do
+      _result, stdout = run_herkko("help")
+
+      expect(stdout).to include("## Commands")
+    end
+
+    it "prints the usage when the command is missing" do
+      _result, stdout = run_herkko("production")
+
+      expect(stdout).to include("## Commands")
+      expect(shell.commands).to be_empty
+    end
+
+    it "proxies unknown commands to heroku" do
+      run_herkko("staging", "logs", "--tail")
+
+      expect(shell.commands).to eq([["heroku", "logs", "--tail", "-rstaging"]])
+    end
+
+    it "runs the console" do
+      run_herkko("production", "console")
+
+      expect(shell.commands).to eq([["heroku", "run", "rails", "console", "-r", "production"]])
+    end
+
+    it "runs the seed" do
+      run_herkko("production", "seed")
+
+      expect(shell.commands).to eq([["heroku", "run", "rake", "db:seed", "-r", "production"]])
+    end
+
+    it "migrates and then restarts" do
+      run_herkko("production", "migrate")
+
+      expect(shell.commands).to eq([migrate_command, restart_command])
+    end
+
+    it "does not restart when the migration fails" do
+      shell.on_stream(*migrate_command, returns: false)
+
+      run_herkko("production", "migrate")
+
+      expect(shell.commands).to eq([migrate_command])
+    end
+  end
+
+  describe "#deploy with --skip-ci-check" do
+    before do
+      set_up_deployed_project
+      project.write("app.rb", "puts 1\n")
+    end
+
+    def commit_and_deploy(*extra_arguments)
+      project.commit("Add app")
+      run_herkko("production", "deploy", "--skip-ci-check", *extra_arguments)
+    end
+
+    it "pushes HEAD and skips migrating when no migrations changed" do
+      _result, stdout = commit_and_deploy
+
+      expect(project.remote_master_sha).to eq(project.head_sha)
+      expect(stdout).to include("Add app")
+      expect(stdout).to include("No need to migrate.")
+      expect(shell.non_git_commands).to eq([])
+    end
+
+    it "migrates and restarts when migrations changed" do
+      project.write("db/migrate/20260101000000_create_widgets.rb", "# migration\n")
+
+      commit_and_deploy
+
+      expect(shell.non_git_commands).to eq([migrate_command, restart_command])
+    end
+
+    it "leaves migrating to the release phase when the Procfile defines one" do
+      project.write("db/migrate/20260101000000_create_widgets.rb", "# migration\n")
+      project.write("Procfile", "web: bin/rails server\nrelease: bin/rails db:migrate\n")
+
+      _result, stdout = commit_and_deploy
+
+      expect(shell.non_git_commands).to eq([])
+      expect(stdout).to include("Release Phase")
+    end
+
+    it "wraps the deployment in maintenance mode when asked" do
+      commit_and_deploy("--maintenance-mode")
+
+      expect(shell.non_git_commands).to eq([
+        ["heroku", "maintenance:on", "-r", "production"],
+        ["heroku", "maintenance:off", "-r", "production"]
+      ])
+    end
+
+    it "prints the after deployment instructions" do
+      project.write("after_deployment.md", "Check the site loads\n")
+
+      _result, stdout = commit_and_deploy
+
+      expect(stdout).to include("Check the site loads")
+    end
+  end
+
+  describe "#changelog" do
+    it "lists undeployed commits without pushing" do
+      set_up_deployed_project
+      project.write("app.rb", "puts 1\n")
+      project.commit("Add app")
+
+      _result, stdout = run_herkko("production", "changelog")
+
+      expect(stdout).to include("Add app")
+      expect(project.remote_master_sha).to eq(@deployed_sha)
+    end
+  end
+end
