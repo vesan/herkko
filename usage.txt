@@ -24,3 +24,4 @@ changelog | Prints the commits to be deployed
 --skip-ci-check - Skips the Travis CI build status check
 --maintenance-mode - Puts the application to maintenance mode for the duration
                      of the deployment
+--force - Force-pushes over the code currently on Heroku (git push --force)

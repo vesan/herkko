@@ -33,9 +33,9 @@ All commands are run `herkko [environment] [command]` like `herkko staging conso
 
 ### deploy
 
-You can add a file in `doc/after_deployment.{md, txt, rdoc, whatever}` and it
-will be printed after a succesful deployment.  It can have for example a
-checklist like:
+You can add a file named `after_deployment.{md, txt, rdoc, whatever}` in the
+project root (the directory you run `herkko` from) and it will be printed after
+a succesful deployment.  It can have for example a checklist like:
 
 * Open the site in the browser and see that it loads.
 * Stay alert for a while for exceptions.
@@ -44,6 +44,8 @@ checklist like:
 To put application to maintenance mode while the deployment is running, use flag `--maintenance-mode`.
 
 CI check can be skipped with `--skip-ci-check`.
+
+To force-push over the code currently on Heroku (`git push --force`), use flag `--force`.
 
 ### console
 
