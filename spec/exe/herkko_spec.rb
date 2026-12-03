@@ -40,6 +40,23 @@ RSpec.describe "exe/herkko" do
     expect(status.exitstatus).to eq(1)
   end
 
+  it "exits 1 when the push is rejected" do
+    set_up_deployed_project_with_new_commit
+    project.reject_pushes
+
+    _stdout, _stderr, status = herkko("production", "deploy", "--skip-ci-check")
+
+    expect(status.exitstatus).to eq(1)
+  end
+
+  it "exits 0 when the deployment succeeds" do
+    set_up_deployed_project_with_new_commit
+
+    _stdout, _stderr, status = herkko("production", "deploy", "--skip-ci-check")
+
+    expect(status.exitstatus).to eq(0)
+  end
+
   it "prints the changelog of undeployed commits" do
     set_up_deployed_project_with_new_commit
 

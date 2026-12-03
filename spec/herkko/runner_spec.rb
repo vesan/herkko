@@ -238,4 +238,25 @@ RSpec.describe Herkko::Runner do
       expect(stdout).to include("Could not fetch staging")
     end
   end
+
+  describe "when the remote has no master branch yet" do
+    before do
+      project.write("README.md", "hello\n")
+      project.commit("Initial commit")
+    end
+
+    it "deploys and assumes migrations are needed" do
+      result, stdout = run_herkko("production", "deploy", "--skip-ci-check")
+
+      expect(result).to be(true)
+      expect(shell.non_git_commands).to eq([migrate_command, restart_command])
+      expect(stdout).to include("Nothing found at production/master")
+    end
+
+    it "explains that there is no changelog" do
+      _result, stdout = run_herkko("production", "changelog")
+
+      expect(stdout).to include("(Nothing found at production/master, so there is no changelog.)")
+    end
+  end
 end

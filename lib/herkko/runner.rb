@@ -62,6 +62,10 @@ module Herkko
         return false
       end
 
+      if currently_deployed_to(environment).nil?
+        Herkko.info "Nothing found at #{environment}/master. Assuming migrations are needed."
+      end
+
       Herkko.info "Pushing commit #{to_be_deployed_sha} from branch #{current_branch} to Heroku..."
       puts
 
@@ -127,7 +131,7 @@ module Herkko
         "git",
         "push",
         environment,
-        "#{to_be_deployed_sha}:master",
+        "#{to_be_deployed_sha}:refs/heads/master",
         forced? ? "--force" : nil
       )
       puts
@@ -219,22 +223,33 @@ module Herkko
       shell.capture("git", "rev-parse", "--abbrev-ref", "HEAD")[0].strip
     end
 
+    # nil when the remote has no master branch: a first deploy, or an app
+    # that was last pushed to main.
     def currently_deployed_to(environment)
-      shell.capture("git", "rev-parse", "#{environment}/master")[0].strip
+      stdout, _stderr, status = shell.capture(
+        "git", "rev-parse", "--verify", "--quiet", "#{environment}/master^{commit}"
+      )
+      stdout.strip if status.success?
     end
 
     def to_be_deployed_sha
       shell.capture("git", "rev-parse", "HEAD")[0].strip
     end
 
+    # When herkko can't tell what is deployed it assumes the file changed:
+    # running db:migrate needlessly is harmless, skipping a needed one is not.
     def file_changed?(file_path)
-      files = shell.capture(
+      deployed_sha = currently_deployed_to(environment)
+      return true if deployed_sha.nil?
+
+      files, _stderr, status = shell.capture(
         "git",
         "diff",
         "--name-only",
-        currently_deployed_to(environment),
+        deployed_sha,
         to_be_deployed_sha
-      )[0]
+      )
+      return true unless status.success?
 
       files.split("\n").any? {|filename| filename.match(Regexp.new(file_path)) }
     end
@@ -244,12 +259,17 @@ module Herkko
     end
 
     def git_changelog
+      deployed_sha = currently_deployed_to(environment)
+      if deployed_sha.nil?
+        return "(Nothing found at #{environment}/master, so there is no changelog.)"
+      end
+
       shell.capture(
         "git",
         "log",
         "--pretty=format:%C(yellow)%h %Cblue%ad%Creset %an %Cgreen%s%Creset",
         "--date=short",
-        "#{currently_deployed_to(environment)}..#{to_be_deployed_sha}"
+        "#{deployed_sha}..#{to_be_deployed_sha}"
       )[0]
     end
 
