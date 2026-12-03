@@ -123,7 +123,7 @@ module Herkko
     end
 
     def push_new_code
-      shell.stream(
+      pushed = shell.stream(
         "git",
         "push",
         environment,
@@ -131,6 +131,8 @@ module Herkko
         forced? ? "--force" : nil
       )
       puts
+      Herkko.info "Pushing to #{environment} failed. Not migrating." unless pushed
+      pushed
     end
 
     def enable_maintenance_mode
@@ -153,34 +155,41 @@ module Herkko
 
     def deploy!
       run_migrations = migrations_needed?
+      # Checked before pushing: the push moves <environment>/master to HEAD,
+      # after which the diff is always empty.
+      seed_changed = seed_file_changed?
 
-      in_maintenance_mode do
-        push_new_code
-
-        if run_migrations
-          if procfile_release_defined?
-            Herkko.info "This release has new migrations but because project has Release Phase defined in Procfile, the migrations are not automatically run."
-          else
-            migrate
-          end
-        else
-          Herkko.info "No need to migrate."
-        end
-
-        if seed_file_changed?
-          Herkko.info "NOTE: Seed file seem the have changed. Make sure to run it if needed."
-        end
+      succeeded = in_maintenance_mode do
+        push_new_code && migrate_if_needed(run_migrations)
       end
 
-      print_after_deployment_instructions
+      if succeeded && seed_changed
+        Herkko.info "NOTE: Seed file seem the have changed. Make sure to run it if needed."
+      end
+
+      print_after_deployment_instructions if succeeded
+      succeeded
+    end
+
+    def migrate_if_needed(run_migrations)
+      if !run_migrations
+        Herkko.info "No need to migrate."
+        true
+      elsif procfile_release_defined?
+        Herkko.info "This release has new migrations but because project has Release Phase defined in Procfile, the migrations are not automatically run."
+        true
+      else
+        migrate
+      end
     end
 
     def in_maintenance_mode
       enable_maintenance_mode if use_maintenace_mode?
 
-      yield
+      succeeded = yield
 
       disable_maintenance_mode if use_maintenace_mode?
+      succeeded
     end
 
     def skip_ci_check?

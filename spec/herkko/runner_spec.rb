@@ -164,6 +164,42 @@ RSpec.describe Herkko::Runner do
       ])
     end
 
+    it "returns true when the deployment succeeds" do
+      result, _stdout = commit_and_deploy
+
+      expect(result).to be(true)
+    end
+
+    it "stops when the push is rejected" do
+      project.reject_pushes
+      project.write("db/migrate/20260101000000_create_widgets.rb", "# migration\n")
+      project.write("after_deployment.md", "Check the site loads\n")
+
+      result, stdout = commit_and_deploy
+
+      expect(result).to be(false)
+      expect(shell.non_git_commands).to eq([])
+      expect(stdout).to include("Pushing to production failed")
+      expect(stdout).not_to include("Check the site loads")
+    end
+
+    it "fails when the migration fails" do
+      project.write("db/migrate/20260101000000_create_widgets.rb", "# migration\n")
+      shell.on_stream(*migrate_command, returns: false)
+
+      result, _stdout = commit_and_deploy
+
+      expect(result).to be(false)
+    end
+
+    it "notes that the seed file changed" do
+      project.write("db/seeds.rb", "puts 1\n")
+
+      _result, stdout = commit_and_deploy
+
+      expect(stdout).to include("Seed file seem the have changed")
+    end
+
     it "prints the after deployment instructions" do
       project.write("after_deployment.md", "Check the site loads\n")
 
