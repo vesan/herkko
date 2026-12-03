@@ -49,13 +49,18 @@ module Herkko
     end
 
     def changelog
-      fetch_currently_deployed_version
+      return false unless fetch_currently_deployed_version
+
       puts git_changelog
+      true
     end
 
     def deploy
       Herkko.info "Doing #{forced? ? "forced(!) " : ""}deployment to #{environment}..."
-      fetch_currently_deployed_version
+      unless fetch_currently_deployed_version
+        Herkko.info "Could not fetch #{environment}. Is there a git remote called #{environment}?"
+        return false
+      end
 
       Herkko.info "Pushing commit #{to_be_deployed_sha} from branch #{current_branch} to Heroku..."
       puts
@@ -86,12 +91,16 @@ module Herkko
         deploy!
       elsif ci_state == :yellow
         Herkko.info "CI is running. Wait a while."
+        false
       elsif ci_state == :queued
         Herkko.info "Build is queued in CI. Wait a while."
+        false
       elsif ci_state == :red
         Herkko.info "CI is red. Not deploying."
+        false
       else
         Herkko.info "CI is in unknown state (#{ci_state}). Can't continue."
+        false
       end
     end
 

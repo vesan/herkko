@@ -185,4 +185,21 @@ RSpec.describe Herkko::Runner do
       expect(project.remote_master_sha).to eq(@deployed_sha)
     end
   end
+
+  describe "when the environment has no git remote" do
+    before { set_up_deployed_project }
+
+    it "fails the changelog" do
+      result, _stdout = run_herkko("staging", "changelog")
+
+      expect(result).to be(false)
+    end
+
+    it "fails the deployment and says why" do
+      result, stdout = run_herkko("staging", "deploy", "--skip-ci-check")
+
+      expect(result).to be(false)
+      expect(stdout).to include("Could not fetch staging")
+    end
+  end
 end
