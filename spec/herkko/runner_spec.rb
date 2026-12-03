@@ -65,6 +65,25 @@ RSpec.describe Herkko::Runner do
       expect(shell.commands).to be_empty
     end
 
+    it "returns true for the version and for help" do
+      expect(run_herkko("--version").first).to be(true)
+      expect(run_herkko("help").first).to be(true)
+    end
+
+    it "returns false when the command is missing" do
+      result, _stdout = run_herkko("production")
+
+      expect(result).to be(false)
+    end
+
+    it "returns false when the proxied heroku command fails" do
+      shell.on_stream("heroku", "logs", "-rstaging", returns: false)
+
+      result, _stdout = run_herkko("staging", "logs")
+
+      expect(result).to be(false)
+    end
+
     it "proxies unknown commands to heroku" do
       run_herkko("staging", "logs", "--tail")
 
@@ -145,6 +164,42 @@ RSpec.describe Herkko::Runner do
       ])
     end
 
+    it "returns true when the deployment succeeds" do
+      result, _stdout = commit_and_deploy
+
+      expect(result).to be(true)
+    end
+
+    it "stops when the push is rejected" do
+      project.reject_pushes
+      project.write("db/migrate/20260101000000_create_widgets.rb", "# migration\n")
+      project.write("after_deployment.md", "Check the site loads\n")
+
+      result, stdout = commit_and_deploy
+
+      expect(result).to be(false)
+      expect(shell.non_git_commands).to eq([])
+      expect(stdout).to include("Pushing to production failed")
+      expect(stdout).not_to include("Check the site loads")
+    end
+
+    it "fails when the migration fails" do
+      project.write("db/migrate/20260101000000_create_widgets.rb", "# migration\n")
+      shell.on_stream(*migrate_command, returns: false)
+
+      result, _stdout = commit_and_deploy
+
+      expect(result).to be(false)
+    end
+
+    it "notes that the seed file changed" do
+      project.write("db/seeds.rb", "puts 1\n")
+
+      _result, stdout = commit_and_deploy
+
+      expect(stdout).to include("Seed file seem the have changed")
+    end
+
     it "prints the after deployment instructions" do
       project.write("after_deployment.md", "Check the site loads\n")
 
@@ -164,6 +219,44 @@ RSpec.describe Herkko::Runner do
 
       expect(stdout).to include("Add app")
       expect(project.remote_master_sha).to eq(@deployed_sha)
+    end
+  end
+
+  describe "when the environment has no git remote" do
+    before { set_up_deployed_project }
+
+    it "fails the changelog" do
+      result, _stdout = run_herkko("staging", "changelog")
+
+      expect(result).to be(false)
+    end
+
+    it "fails the deployment and says why" do
+      result, stdout = run_herkko("staging", "deploy", "--skip-ci-check")
+
+      expect(result).to be(false)
+      expect(stdout).to include("Could not fetch staging")
+    end
+  end
+
+  describe "when the remote has no master branch yet" do
+    before do
+      project.write("README.md", "hello\n")
+      project.commit("Initial commit")
+    end
+
+    it "deploys and assumes migrations are needed" do
+      result, stdout = run_herkko("production", "deploy", "--skip-ci-check")
+
+      expect(result).to be(true)
+      expect(shell.non_git_commands).to eq([migrate_command, restart_command])
+      expect(stdout).to include("Nothing found at production/master")
+    end
+
+    it "explains that there is no changelog" do
+      _result, stdout = run_herkko("production", "changelog")
+
+      expect(stdout).to include("(Nothing found at production/master, so there is no changelog.)")
     end
   end
 end

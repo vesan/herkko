@@ -23,7 +23,10 @@ module Herkko
         return print_usage
       end
 
-      return print_usage if environment.nil? || command.nil?
+      if environment.nil? || command.nil?
+        print_usage
+        return false
+      end
 
       if respond_to?(command)
         public_send(command)
@@ -34,6 +37,7 @@ module Herkko
 
     def print_version
       Herkko.puts "Herkko #{Herkko::VERSION}"
+      true
     end
 
     def print_usage
@@ -41,16 +45,26 @@ module Herkko
         File.join(File.dirname(__FILE__), "..", "..", "usage.txt")
       )
       Herkko.puts usage_contents
+      true
     end
 
     def changelog
-      fetch_currently_deployed_version
+      return false unless fetch_currently_deployed_version
+
       puts git_changelog
+      true
     end
 
     def deploy
       Herkko.info "Doing #{forced? ? "forced(!) " : ""}deployment to #{environment}..."
-      fetch_currently_deployed_version
+      unless fetch_currently_deployed_version
+        Herkko.info "Could not fetch #{environment}. Is there a git remote called #{environment}?"
+        return false
+      end
+
+      if currently_deployed_to(environment).nil?
+        Herkko.info "Nothing found at #{environment}/master. Assuming migrations are needed."
+      end
 
       Herkko.info "Pushing commit #{to_be_deployed_sha} from branch #{current_branch} to Heroku..."
       puts
@@ -81,12 +95,16 @@ module Herkko
         deploy!
       elsif ci_state == :yellow
         Herkko.info "CI is running. Wait a while."
+        false
       elsif ci_state == :queued
         Herkko.info "Build is queued in CI. Wait a while."
+        false
       elsif ci_state == :red
         Herkko.info "CI is red. Not deploying."
+        false
       else
         Herkko.info "CI is in unknown state (#{ci_state}). Can't continue."
+        false
       end
     end
 
@@ -109,14 +127,16 @@ module Herkko
     end
 
     def push_new_code
-      shell.stream(
+      pushed = shell.stream(
         "git",
         "push",
         environment,
-        "#{to_be_deployed_sha}:master",
+        "#{to_be_deployed_sha}:refs/heads/master",
         forced? ? "--force" : nil
       )
       puts
+      Herkko.info "Pushing to #{environment} failed. Not migrating." unless pushed
+      pushed
     end
 
     def enable_maintenance_mode
@@ -139,34 +159,41 @@ module Herkko
 
     def deploy!
       run_migrations = migrations_needed?
+      # Checked before pushing: the push moves <environment>/master to HEAD,
+      # after which the diff is always empty.
+      seed_changed = seed_file_changed?
 
-      in_maintenance_mode do
-        push_new_code
-
-        if run_migrations
-          if procfile_release_defined?
-            Herkko.info "This release has new migrations but because project has Release Phase defined in Procfile, the migrations are not automatically run."
-          else
-            migrate
-          end
-        else
-          Herkko.info "No need to migrate."
-        end
-
-        if seed_file_changed?
-          Herkko.info "NOTE: Seed file seem the have changed. Make sure to run it if needed."
-        end
+      succeeded = in_maintenance_mode do
+        push_new_code && migrate_if_needed(run_migrations)
       end
 
-      print_after_deployment_instructions
+      if succeeded && seed_changed
+        Herkko.info "NOTE: Seed file seem the have changed. Make sure to run it if needed."
+      end
+
+      print_after_deployment_instructions if succeeded
+      succeeded
+    end
+
+    def migrate_if_needed(run_migrations)
+      if !run_migrations
+        Herkko.info "No need to migrate."
+        true
+      elsif procfile_release_defined?
+        Herkko.info "This release has new migrations but because project has Release Phase defined in Procfile, the migrations are not automatically run."
+        true
+      else
+        migrate
+      end
     end
 
     def in_maintenance_mode
       enable_maintenance_mode if use_maintenace_mode?
 
-      yield
+      succeeded = yield
 
       disable_maintenance_mode if use_maintenace_mode?
+      succeeded
     end
 
     def skip_ci_check?
@@ -196,22 +223,33 @@ module Herkko
       shell.capture("git", "rev-parse", "--abbrev-ref", "HEAD")[0].strip
     end
 
+    # nil when the remote has no master branch: a first deploy, or an app
+    # that was last pushed to main.
     def currently_deployed_to(environment)
-      shell.capture("git", "rev-parse", "#{environment}/master")[0].strip
+      stdout, _stderr, status = shell.capture(
+        "git", "rev-parse", "--verify", "--quiet", "#{environment}/master^{commit}"
+      )
+      stdout.strip if status.success?
     end
 
     def to_be_deployed_sha
       shell.capture("git", "rev-parse", "HEAD")[0].strip
     end
 
+    # When herkko can't tell what is deployed it assumes the file changed:
+    # running db:migrate needlessly is harmless, skipping a needed one is not.
     def file_changed?(file_path)
-      files = shell.capture(
+      deployed_sha = currently_deployed_to(environment)
+      return true if deployed_sha.nil?
+
+      files, _stderr, status = shell.capture(
         "git",
         "diff",
         "--name-only",
-        currently_deployed_to(environment),
+        deployed_sha,
         to_be_deployed_sha
-      )[0]
+      )
+      return true unless status.success?
 
       files.split("\n").any? {|filename| filename.match(Regexp.new(file_path)) }
     end
@@ -221,12 +259,17 @@ module Herkko
     end
 
     def git_changelog
+      deployed_sha = currently_deployed_to(environment)
+      if deployed_sha.nil?
+        return "(Nothing found at #{environment}/master, so there is no changelog.)"
+      end
+
       shell.capture(
         "git",
         "log",
         "--pretty=format:%C(yellow)%h %Cblue%ad%Creset %an %Cgreen%s%Creset",
         "--date=short",
-        "#{currently_deployed_to(environment)}..#{to_be_deployed_sha}"
+        "#{deployed_sha}..#{to_be_deployed_sha}"
       )[0]
     end
 

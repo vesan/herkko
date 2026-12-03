@@ -46,6 +46,13 @@ class GitProject
     git("fetch", "--quiet", @remote_name)
   end
 
+  # Makes the bare remote refuse every push, like Heroku rejecting a build.
+  def reject_pushes
+    hook = File.join(remote_path, "hooks", "pre-receive")
+    File.write(hook, "#!/bin/sh\necho 'rejected by spec' >&2\nexit 1\n")
+    File.chmod(0o755, hook)
+  end
+
   def head_sha
     git("rev-parse", "HEAD").strip
   end
