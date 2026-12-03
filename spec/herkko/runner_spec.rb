@@ -65,6 +65,25 @@ RSpec.describe Herkko::Runner do
       expect(shell.commands).to be_empty
     end
 
+    it "returns true for the version and for help" do
+      expect(run_herkko("--version").first).to be(true)
+      expect(run_herkko("help").first).to be(true)
+    end
+
+    it "returns false when the command is missing" do
+      result, _stdout = run_herkko("production")
+
+      expect(result).to be(false)
+    end
+
+    it "returns false when the proxied heroku command fails" do
+      shell.on_stream("heroku", "logs", "-rstaging", returns: false)
+
+      result, _stdout = run_herkko("staging", "logs")
+
+      expect(result).to be(false)
+    end
+
     it "proxies unknown commands to heroku" do
       run_herkko("staging", "logs", "--tail")
 

@@ -23,7 +23,10 @@ module Herkko
         return print_usage
       end
 
-      return print_usage if environment.nil? || command.nil?
+      if environment.nil? || command.nil?
+        print_usage
+        return false
+      end
 
       if respond_to?(command)
         public_send(command)
@@ -34,6 +37,7 @@ module Herkko
 
     def print_version
       Herkko.puts "Herkko #{Herkko::VERSION}"
+      true
     end
 
     def print_usage
@@ -41,6 +45,7 @@ module Herkko
         File.join(File.dirname(__FILE__), "..", "..", "usage.txt")
       )
       Herkko.puts usage_contents
+      true
     end
 
     def changelog

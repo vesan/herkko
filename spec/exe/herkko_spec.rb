@@ -34,6 +34,12 @@ RSpec.describe "exe/herkko" do
     expect(status.exitstatus).to eq(0)
   end
 
+  it "exits 1 without arguments" do
+    _stdout, _stderr, status = herkko
+
+    expect(status.exitstatus).to eq(1)
+  end
+
   it "prints the changelog of undeployed commits" do
     set_up_deployed_project_with_new_commit
 

@@ -2,5 +2,8 @@
 
 require File.expand_path(File.join(File.dirname(__FILE__), "..", "lib", "herkko"))
 
-Herkko::Runner.new(ARGV).call
+# Runner#call returns whether the command succeeded, so scripts and agents
+# can rely on the exit status.
+succeeded = Herkko::Runner.new(ARGV).call
+exit(succeeded ? 0 : 1)
 
