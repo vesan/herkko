@@ -191,12 +191,25 @@ module Herkko
     end
 
     def in_maintenance_mode
-      enable_maintenance_mode if use_maintenace_mode?
+      return yield unless use_maintenace_mode?
 
-      succeeded = yield
+      unless enable_maintenance_mode
+        Herkko.info "Could not turn on maintenance mode. Not deploying."
+        return false
+      end
 
-      disable_maintenance_mode if use_maintenace_mode?
+      succeeded = false
+      begin
+        succeeded = yield && disable_maintenance_mode
+      ensure
+        print_maintenance_mode_still_on unless succeeded
+      end
       succeeded
+    end
+
+    def print_maintenance_mode_still_on
+      Herkko.info "Maintenance mode is still ON for #{environment} because the deployment did not finish."
+      Herkko.info "When the app is ready, turn it off with: heroku maintenance:off -r #{environment}"
     end
 
     def skip_ci_check?

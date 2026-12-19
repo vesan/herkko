@@ -209,6 +209,82 @@ RSpec.describe Herkko::Runner do
 
       expect(stdout).to include("Check the site loads")
     end
+
+    describe "with --maintenance-mode" do
+      let(:maintenance_on) { ["heroku", "maintenance:on", "-r", "production"] }
+      let(:maintenance_off) { ["heroku", "maintenance:off", "-r", "production"] }
+
+      before { project.write("db/migrate/20260101000000_create_widgets.rb", "# migration\n") }
+
+      it "turns maintenance mode off after a finished deployment" do
+        result, stdout = commit_and_deploy("--maintenance-mode")
+
+        expect(result).to be(true)
+        expect(shell.non_git_commands).to eq([maintenance_on, migrate_command, restart_command, maintenance_off])
+        expect(stdout).not_to include("still ON")
+      end
+
+      it "leaves maintenance mode on and says how to turn it off when the migration fails" do
+        shell.on_stream(*migrate_command, returns: false)
+
+        result, stdout = commit_and_deploy("--maintenance-mode")
+
+        expect(result).to be(false)
+        expect(shell.non_git_commands).to eq([maintenance_on, migrate_command])
+        expect(stdout).to include("When the app is ready, turn it off with: heroku maintenance:off -r production")
+      end
+
+      it "leaves maintenance mode on when the push is rejected" do
+        project.reject_pushes
+
+        result, stdout = commit_and_deploy("--maintenance-mode")
+
+        expect(result).to be(false)
+        expect(shell.non_git_commands).to eq([maintenance_on])
+        expect(stdout).to include("still ON")
+      end
+
+      it "leaves maintenance mode on and re-raises when interrupted during the migration" do
+        shell.on_stream(*migrate_command, raises: Interrupt)
+        project.commit("Add app")
+
+        stdout, _stderr = capture_output do
+          expect { described_class.new(%w[production deploy --skip-ci-check --maintenance-mode], shell: shell).call }.to raise_error(Interrupt)
+        end
+
+        expect(stdout).to include("still ON")
+        expect(shell.non_git_commands).not_to include(maintenance_off)
+      end
+
+      it "does not deploy when maintenance mode cannot be turned on" do
+        shell.on_stream(*maintenance_on, returns: false)
+
+        result, stdout = commit_and_deploy("--maintenance-mode")
+
+        expect(result).to be(false)
+        expect(shell.non_git_commands).to eq([maintenance_on])
+        expect(project.remote_master_sha).to eq(@deployed_sha)
+        expect(stdout).to include("Could not turn on maintenance mode")
+      end
+
+      it "reports that maintenance mode is still on when turning it off fails" do
+        shell.on_stream(*maintenance_off, returns: false)
+
+        result, stdout = commit_and_deploy("--maintenance-mode")
+
+        expect(result).to be(false)
+        expect(stdout).to include("still ON")
+      end
+
+      it "says nothing about maintenance mode when it was not asked for" do
+        shell.on_stream(*migrate_command, returns: false)
+
+        _result, stdout = commit_and_deploy
+
+        expect(shell.non_git_commands).to eq([migrate_command])
+        expect(stdout).not_to include("still ON")
+      end
+    end
   end
 
   describe "#deploy checking GitHub Actions" do
