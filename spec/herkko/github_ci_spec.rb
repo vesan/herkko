@@ -68,20 +68,13 @@ RSpec.describe Herkko::GithubCi do
     expect(result).to eq(:queued)
   end
 
-  it "is queued when there are no runs yet but workflows are defined" do
-    FileUtils.mkdir_p(".github/workflows")
-    File.write(".github/workflows/ci.yml", "name: CI\n")
-
+  # The fake SHA isn't in any git repo, so herkko can't read its workflow
+  # files and must assume there are some.
+  it "is queued when there are no runs yet" do
     result, stdout = status_for_runs
 
     expect(result).to eq(:queued)
     expect(stdout).to include("No CI runs for this commit yet.")
-  end
-
-  it "is not used when there are no runs and no workflows" do
-    result, _stdout = status_for_runs
-
-    expect(result).to eq(:not_used)
   end
 
   it "treats a skipped run as passing" do
@@ -123,5 +116,61 @@ RSpec.describe Herkko::GithubCi do
     result, _stdout = status_for_sha
 
     expect(result).to eq(:unknown)
+  end
+
+  describe "for a commit in a git project" do
+    let(:project) { GitProject.new }
+    let(:sha) { project.head_sha }
+
+    around do |example|
+      Dir.chdir(project.path) { example.run }
+    ensure
+      project.cleanup
+    end
+
+    def gh_commands
+      shell.commands.select { |command| command.first == "gh" }
+    end
+
+    it "is not used, without calling gh, when the commit has no workflow files" do
+      project.write("app.rb", "puts 1\n")
+      project.commit("Add app")
+
+      result, _stdout = status_for_sha
+
+      expect(result).to eq(:not_used)
+      expect(gh_commands).to eq([])
+    end
+
+    it "is not used when gh is not installed and the commit has no workflow files" do
+      shell.on_capture("gh", "--version", raises: Errno::ENOENT)
+      project.write("app.rb", "puts 1\n")
+      project.commit("Add app")
+
+      result, stdout = status_for_sha
+
+      expect(result).to eq(:not_used)
+      expect(stdout).not_to include("brew install gh")
+    end
+
+    it "ignores workflow files that are not committed" do
+      project.write("app.rb", "puts 1\n")
+      project.commit("Add app")
+      project.write(".github/workflows/ci.yml", "name: CI\n")
+
+      result, _stdout = status_for_sha
+
+      expect(result).to eq(:not_used)
+    end
+
+    it "asks GitHub when the commit has a workflow file" do
+      project.write(".github/workflows/ci.yml", "name: CI\n")
+      project.commit("Add CI")
+
+      result, _stdout = status_for_runs(run)
+
+      expect(result).to eq(:green)
+      expect(gh_commands).to include(run_list_command)
+    end
   end
 end

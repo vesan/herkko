@@ -15,6 +15,8 @@ module Herkko
     end
 
     def status_for(sha)
+      return :not_used unless workflows_in_commit?(sha)
+
       unless gh_installed?
         Herkko.info "GitHub CLI is not installed, run: brew install gh && gh auth login"
         return :unknown
@@ -63,20 +65,25 @@ module Herkko
         :yellow
       elsif unfinished.any?
         :queued
-      elsif runs.empty? && workflows_defined?
+      elsif runs.empty?
         Herkko.info "No CI runs for this commit yet."
         :queued
-      elsif runs.empty?
-        :not_used
       else
         :green
       end
     end
 
-    # The deployed commit is the checked-out HEAD, so its workflow files
-    # are the ones on disk.
-    def workflows_defined?
-      Dir.glob(".github/workflows/*.{yml,yaml}").any?
+    # Reads the workflow files from the commit being deployed, not from
+    # disk, so the answer doesn't depend on the directory herkko runs in or
+    # on uncommitted files. When git can't answer, herkko assumes workflows
+    # exist and asks GitHub: a needless check is harmless, a skipped one is not.
+    def workflows_in_commit?(sha)
+      files, _stderr, status = @shell.capture(
+        "git", "ls-tree", "-r", "--name-only", "--full-tree", sha, "--", ".github/workflows"
+      )
+      return true unless status.success?
+
+      files.split("\n").any? { |file| file.end_with?(".yml", ".yaml") }
     end
   end
 end

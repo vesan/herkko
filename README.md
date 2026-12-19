@@ -15,6 +15,8 @@ Herkko uses the GitHub CLI to check that GitHub Actions passed for the commit be
     $ brew install gh
     $ gh auth login
 
+Projects without workflow files in `.github/workflows` skip the check, so they don't need `gh`.
+
 Herkko uses the git remote names to identify the applications. Usually you have production and staging.
 
 To set up Heroku remotes:

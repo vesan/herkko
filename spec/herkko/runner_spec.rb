@@ -327,6 +327,7 @@ RSpec.describe Herkko::Runner do
 
     before do
       set_up_deployed_project
+      project.write(".github/workflows/ci.yml", "name: CI\n")
       project.write("app.rb", "puts 1\n")
       project.commit("Add app")
     end
@@ -370,6 +371,25 @@ RSpec.describe Herkko::Runner do
       run_herkko("production", "deploy")
 
       expect(shell.non_git_commands).to include(commit_command, run_list_command)
+    end
+  end
+
+  describe "#deploy in a project without GitHub Actions workflows" do
+    before do
+      set_up_deployed_project
+      project.write("app.rb", "puts 1\n")
+      project.commit("Add app")
+    end
+
+    it "deploys without asking GitHub, even when gh is not installed" do
+      shell.on_capture("gh", "--version", raises: Errno::ENOENT)
+
+      result, stdout = run_herkko("production", "deploy")
+
+      expect(result).to be(true)
+      expect(project.remote_master_sha).to eq(project.head_sha)
+      expect(stdout).to include("CI not in use for this project")
+      expect(shell.non_git_commands).to eq([])
     end
   end
 
