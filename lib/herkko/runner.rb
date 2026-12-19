@@ -3,6 +3,9 @@ require "open3"
 
 module Herkko
   class Runner
+    # herkko's own commands; anything else is passed to the heroku CLI.
+    COMMANDS = ["changelog", "console", "deploy", "migrate", "seed"].freeze
+
     attr_reader :environment, :command, :arguments
 
     def initialize(argv, shell: Herkko::Shell.new)
@@ -28,7 +31,7 @@ module Herkko
         return false
       end
 
-      if respond_to?(command)
+      if COMMANDS.include?(command)
         public_send(command)
       else
         shell.stream("heroku", command, arguments, "-r#{environment}")
