@@ -119,6 +119,40 @@ RSpec.describe Herkko::Runner do
     end
   end
 
+  describe "dispatching commands" do
+    it "proxies a public helper method name to heroku instead of running it" do
+      set_up_deployed_project
+      project.write("app.rb", "puts 1\n")
+      project.commit("Add app")
+
+      run_herkko("production", "push_new_code")
+
+      expect(shell.non_git_commands).to eq([["heroku", "push_new_code", "-rproduction"]])
+      expect(project.remote_master_sha).to eq(@deployed_sha)
+    end
+
+    it "proxies a Ruby method name to heroku" do
+      run_herkko("production", "clone")
+
+      expect(shell.non_git_commands).to eq([["heroku", "clone", "-rproduction"]])
+    end
+
+    it "proxies the name of the dispatch method itself without recursing" do
+      run_herkko("production", "call")
+
+      expect(shell.non_git_commands).to eq([["heroku", "call", "-rproduction"]])
+    end
+
+    it "lists exactly the commands documented in usage.txt" do
+      usage = File.read(File.expand_path("../../usage.txt", __dir__))
+      documented = usage.split("## Commands").last.split("###").first
+        .lines.select { |line| line.include?("|") }
+        .map { |line| line.split("|").first.strip }
+
+      expect(described_class::COMMANDS).to match_array(documented)
+    end
+  end
+
   describe "#deploy with --skip-ci-check" do
     before do
       set_up_deployed_project
