@@ -1,4 +1,4 @@
-require "herkko/travis"
+require "herkko/github_ci"
 require "open3"
 
 module Herkko
@@ -102,6 +102,9 @@ module Herkko
       elsif ci_state == :red
         Herkko.info "CI is red. Not deploying."
         false
+      elsif ci_state == :not_pushed
+        Herkko.info "Commit #{to_be_deployed_sha} is not on GitHub, so CI has not tested it. Push it first, then deploy."
+        false
       else
         Herkko.info "CI is in unknown state (#{ci_state}). Can't continue."
         false
@@ -154,7 +157,7 @@ module Herkko
     def check_ci
       Herkko.info "Checking CI..."
 
-      travis_client.status_for(current_branch)
+      ci_client.status_for(to_be_deployed_sha)
     end
 
     def deploy!
@@ -287,8 +290,8 @@ module Herkko
       end
     end
 
-    def travis_client
-      @travis_client ||= Herkko::Travis.new
+    def ci_client
+      @ci_client ||= Herkko::GithubCi.new(shell)
     end
   end
 end

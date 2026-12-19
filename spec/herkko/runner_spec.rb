@@ -1,3 +1,5 @@
+require "json"
+
 RSpec.describe Herkko::Runner do
   let(:shell) { FakeShell.new }
   let(:migrate_command) { ["heroku", "run", "rake", "db:migrate", "-r", "production"] }
@@ -206,6 +208,58 @@ RSpec.describe Herkko::Runner do
       _result, stdout = commit_and_deploy
 
       expect(stdout).to include("Check the site loads")
+    end
+  end
+
+  describe "#deploy checking GitHub Actions" do
+    let(:run_list_command) { ["gh", "run", "list", "--commit", project.head_sha, "--limit", "100", "--json", "workflowName,status,conclusion,url"] }
+    let(:commit_command) { ["gh", "api", "repos/{owner}/{repo}/commits/#{project.head_sha}", "--silent"] }
+
+    before do
+      set_up_deployed_project
+      project.write("app.rb", "puts 1\n")
+      project.commit("Add app")
+    end
+
+    def workflow_runs(conclusion)
+      JSON.generate([{ "workflowName" => "CI", "status" => "completed", "conclusion" => conclusion, "url" => "https://github.com/acme/app/actions/runs/1" }])
+    end
+
+    it "deploys when the workflow runs for HEAD passed" do
+      shell.on_capture(*run_list_command, stdout: workflow_runs("success"))
+
+      result, _stdout = run_herkko("production", "deploy")
+
+      expect(result).to be(true)
+      expect(project.remote_master_sha).to eq(project.head_sha)
+    end
+
+    it "does not deploy when a workflow run failed" do
+      shell.on_capture(*run_list_command, stdout: workflow_runs("failure"))
+
+      result, stdout = run_herkko("production", "deploy")
+
+      expect(result).to be(false)
+      expect(project.remote_master_sha).to eq(@deployed_sha)
+      expect(stdout).to include("CI is red")
+    end
+
+    it "does not deploy a commit GitHub does not have" do
+      shell.on_capture(*commit_command, exitstatus: 1, stderr: "gh: No commit found for SHA: #{project.head_sha} (HTTP 422)\n")
+
+      result, stdout = run_herkko("production", "deploy")
+
+      expect(result).to be(false)
+      expect(project.remote_master_sha).to eq(@deployed_sha)
+      expect(stdout).to include("is not on GitHub")
+    end
+
+    it "asks GitHub about the commit SHA, never a branch name" do
+      shell.on_capture(*run_list_command, stdout: workflow_runs("success"))
+
+      run_herkko("production", "deploy")
+
+      expect(shell.non_git_commands).to include(commit_command, run_list_command)
     end
   end
 

@@ -10,9 +10,10 @@ Install the gem with:
 
 ## Usage & setup
 
-Herkko requires Travis gem to check the CI status:
+Herkko uses the GitHub CLI to check that GitHub Actions passed for the commit being deployed:
 
-    $ gem install travis
+    $ brew install gh
+    $ gh auth login
 
 Herkko uses the git remote names to identify the applications. Usually you have production and staging.
 
@@ -25,7 +26,7 @@ To deploy current branch to production:
 
     $ herkko production deploy
 
-Running the command will check Travis CI, deploy if the build is green and runs the migrations after the deployment if commits with migrations were deployed.
+Running the command will check GitHub Actions for the commit being deployed, deploy if every workflow passed and runs the migrations after the deployment if commits with migrations were deployed.
 
 ## Commands
 
